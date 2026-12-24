@@ -8,6 +8,7 @@ os.environ["SSL_CERT_FILE"] = certifi.where()
 os.environ["REQUESTS_CA_BUNDLE"] = certifi.where()
 
 import json
+import re
 import uuid
 from pathlib import Path
 
@@ -30,12 +31,13 @@ from database import (
     get_chat_history,
     create_or_update_conversation,
     list_conversations,
+    delete_conversation,
 )
 from rag import add_document_to_rag
 from tools import set_current_thread_id
 
 
-app = FastAPI(title="BappyGPT")
+app = FastAPI(title="Agentic Desk")
 
 templates = Jinja2Templates(directory="templates")
 
@@ -43,6 +45,17 @@ Path("uploads").mkdir(exist_ok=True)
 Path("data").mkdir(exist_ok=True)
 
 init_db()
+
+
+def clean_plain_text(text: str) -> str:
+    """Strip common Markdown syntax so responses display as clean plain text."""
+    if not text:
+        return ""
+    text = text.replace("**", "").replace("__", "").replace("`", "")
+    text = re.sub(r"(?m)^\s{0,3}#{1,6}\s+", "", text)
+    text = re.sub(r"(?m)^\s*[-*_]{3,}\s*$", "", text)
+    text = re.sub(r"(?m)^\s*\*\s+", "- ", text)
+    return text
 
 
 @app.get("/")
@@ -69,6 +82,17 @@ async def conversations():
             for item in items
         ]
     }
+
+
+@app.delete("/conversations/{thread_id}")
+async def remove_conversation(thread_id: str):
+    deleted = delete_conversation(thread_id)
+    if not deleted:
+        return JSONResponse(
+            {"success": False, "message": "Conversation not found."},
+            status_code=404,
+        )
+    return {"success": True, "thread_id": thread_id}
 
 
 @app.get("/history/{thread_id}")
@@ -113,17 +137,19 @@ async def upload_document(
         with open(file_path, "wb") as f:
             f.write(await file.read())
 
-        create_or_update_conversation(thread_id, "Uploaded document")
-
-        result = add_document_to_rag(
+        add_document_to_rag(
             file_path=file_path,
             thread_id=thread_id,
         )
 
+        # Keep conversation record without overwriting title with "Uploaded document"
+        create_or_update_conversation(thread_id, None)
+
         return JSONResponse(
             {
                 "success": True,
-                "message": f"Uploaded {result['filename']} and created {result['chunks']} chunks.",
+                "filename": filename,
+                "message": f'"{filename}" is ready. You can now ask questions about this document.',
             }
         )
 
@@ -250,9 +276,12 @@ async def chat_stream(request: Request):
                 token = extract_text_from_chunk(chunk)
 
                 if token:
-                    final_answer += token
-                    yield sse_data({"token": token})
+                    cleaned_token = clean_plain_text(token)
+                    if cleaned_token:
+                        final_answer += cleaned_token
+                        yield sse_data({"token": cleaned_token})
 
+            final_answer = clean_plain_text(final_answer)
             if final_answer.strip():
                 save_chat_message(thread_id, "assistant", final_answer)
 

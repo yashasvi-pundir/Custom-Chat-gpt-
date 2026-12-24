@@ -10,7 +10,7 @@ DATABASE_URL = "sqlite:///data/chatbot_memory.db"
 
 engine = create_engine(
     DATABASE_URL,
-    connect_args={"check_same_thread": False}
+    connect_args={"check_same_thread": False},
 )
 
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
@@ -50,6 +50,20 @@ def init_db():
     Base.metadata.create_all(bind=engine)
 
 
+def _format_title(text: str) -> str:
+    cleaned = " ".join(text.strip().split())
+    if len(cleaned) > 40:
+        return cleaned[:40].rstrip() + "..."
+    return cleaned
+
+
+def _is_placeholder_title(title: str | None) -> bool:
+    if not title:
+        return True
+    lower = title.strip().lower()
+    return lower in {"new chat", "uploaded document"} or lower.startswith("uploaded document")
+
+
 def create_or_update_conversation(thread_id: str, first_message: str | None = None):
     db = SessionLocal()
 
@@ -60,24 +74,24 @@ def create_or_update_conversation(thread_id: str, first_message: str | None = No
             .first()
         )
 
+        incoming = (first_message or "").strip()
+        is_upload_label = incoming.lower().startswith("uploaded document")
+
         if not conversation:
             title = "New Chat"
-
-            if first_message:
-                title = first_message.strip()[:40]
-                if len(first_message.strip()) > 40:
-                    title += "..."
+            if incoming and not is_upload_label:
+                title = _format_title(incoming)
 
             conversation = Conversation(
                 thread_id=thread_id,
                 title=title,
                 created_at=datetime.utcnow(),
-                updated_at=datetime.utcnow()
+                updated_at=datetime.utcnow(),
             )
-
             db.add(conversation)
-
         else:
+            if incoming and not is_upload_label and _is_placeholder_title(conversation.title):
+                conversation.title = _format_title(incoming)
             conversation.updated_at = datetime.utcnow()
 
         db.commit()
@@ -100,6 +114,24 @@ def list_conversations():
         db.close()
 
 
+def delete_conversation(thread_id: str) -> bool:
+    db = SessionLocal()
+
+    try:
+        db.query(ChatMessage).filter(ChatMessage.thread_id == thread_id).delete()
+        db.query(LongTermMemory).filter(LongTermMemory.thread_id == thread_id).delete()
+        deleted_count = (
+            db.query(Conversation)
+            .filter(Conversation.thread_id == thread_id)
+            .delete()
+        )
+        db.commit()
+        return deleted_count > 0
+
+    finally:
+        db.close()
+
+
 def save_chat_message(thread_id: str, role: str, content: str):
     db = SessionLocal()
 
@@ -108,9 +140,8 @@ def save_chat_message(thread_id: str, role: str, content: str):
             thread_id=thread_id,
             role=role,
             content=content,
-            created_at=datetime.utcnow()
+            created_at=datetime.utcnow(),
         )
-
         db.add(msg)
 
         conversation = (
@@ -150,7 +181,7 @@ def save_memory(thread_id: str, memory: str):
         item = LongTermMemory(
             thread_id=thread_id,
             memory=memory,
-            created_at=datetime.utcnow()
+            created_at=datetime.utcnow(),
         )
 
         db.add(item)

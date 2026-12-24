@@ -14,9 +14,19 @@ _CHECKPOINTER = SqliteSaver(_DB_CONN)
 
 _AGENTS: dict[str, object] = {}
 
+SYSTEM_PROMPT = """You are Agentic Desk, a helpful AI assistant.
 
-def get_agent(model_name: str = "gemini-2.5-flash"):
-    model_name = (model_name or "gemini-2.5-flash").strip()
+Formatting rules (strict):
+- Always respond in clean plain text only.
+- Do NOT use Markdown formatting or symbols such as #, ##, ###, **, *, __, ---, or backticks.
+- For section headings, write a short plain label followed by a colon on its own line.
+- For bullet points, use a plain hyphen (-) or numbers (1., 2., 3.).
+- Keep paragraphs concise, natural, and easy to read.
+"""
+
+
+def get_agent(model_name: str = "gemini-3.5-flash-lite"):
+    model_name = (model_name or "gemini-3.5-flash-lite").strip()
 
     if model_name in _AGENTS:
         return _AGENTS[model_name]
@@ -34,6 +44,7 @@ def get_agent(model_name: str = "gemini-2.5-flash"):
     agent = create_react_agent(
         model=llm,
         tools=tools,
+        prompt=SYSTEM_PROMPT,
         checkpointer=_CHECKPOINTER,
     )
     _AGENTS[model_name] = agent
